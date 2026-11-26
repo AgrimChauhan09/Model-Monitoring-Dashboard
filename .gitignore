@@ -7,3 +7,5 @@ venv/
 *.html
 .DS_Store
 Thumbs.db
+
+data/
