@@ -1,0 +1,23 @@
+{
+  "models": [
+    {
+      "id": "sc-pcs-test-zb",
+      "name": "sc-pcs-test-zb",
+      "type": "multi_class",
+      "created_at": "2026-11-26T18:12:00+05:30",
+      "tags": [],
+      "prediction_label_rule": "argmax",
+      "exceedance_threshold": 0.5,
+      "timestamp_column": "prediction_timestamp",
+      "environments": {
+        "production": ["data/sc-pcs-test-zb/production/arize_predictions.jsonl"],
+        "training": [],
+        "validation": []
+      },
+      "actuals": ["data/sc-pcs-test-zb/actuals/arize_actuals.jsonl"],
+      "baseline": {"type": "production_range"},
+      "managed_monitors": {"performance": true, "drift": true, "data_quality": true},
+      "custom_monitors": []
+    }
+  ]
+}

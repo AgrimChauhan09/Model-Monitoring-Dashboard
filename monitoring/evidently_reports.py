@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 from evidently import DataDefinition, Dataset, MulticlassClassification, Report
+from evidently.metrics import ValueDrift
 from evidently.presets import ClassificationPreset, DataDriftPreset, DataSummaryPreset
 
 
@@ -79,6 +80,29 @@ def run_drift(
     table = pd.DataFrame(rows)
     summary["n_columns"] = len(table)
     return {"table": table, "summary": summary, "html": snapshot.get_html_str(as_iframe=False)}
+
+
+def value_drift_over_time(
+    reference: pd.DataFrame,
+    current: pd.DataFrame,
+    column: str,
+    numerical: bool,
+    ts_column: str,
+    freq: str,
+    method: str = "psi",
+    max_buckets: int = 60,
+) -> pd.DataFrame:
+    """Drift score of one column per time bucket of `current` against the whole reference."""
+    num, cat = ([column], []) if numerical else ([], [column])
+    ref_ds = _dataset(reference, num, cat)
+    rows = []
+    for bucket, part in list(current.groupby(pd.Grouper(key=ts_column, freq=freq)))[-max_buckets:]:
+        score = None
+        if len(part):
+            snap = Report([ValueDrift(column=column, method=method)]).run(_dataset(part, num, cat), ref_ds)
+            score = float(snap.dict()["metrics"][0]["value"])
+        rows.append({"bucket": bucket, "volume": len(part), "drift": score})
+    return pd.DataFrame(rows)
 
 
 DATASET_METRICS = {

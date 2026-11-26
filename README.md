@@ -1,9 +1,9 @@
-# ML Monitoring Dashboard (Evidently + Streamlit)
+# Model Monitor (Arize-style ML observability on Evidently)
 
-A local, Arize-style monitoring dashboard for the demand-level forecasting model exports in this folder.
-It covers performance, data drift, prediction drift, data quality, monitors and alerts. All monitoring
-calculations use [Evidently](https://github.com/evidentlyai/evidently) 0.7.x (`Report`, `Dataset`,
-`DataDefinition`, presets). No cloud services are used.
+A local ML observability app whose layout follows Arize AX: an ML Models list, a model page with
+Performance / Drift / Embeddings / Monitor / Dashboard tabs, managed monitors, and global Monitors and
+Dashboards pages. Drift, data quality and classification quality are computed with
+[Evidently](https://github.com/evidentlyai/evidently) 0.7.x. Nothing is sent to any cloud service.
 
 ## Run
 
@@ -17,92 +17,65 @@ streamlit run app.py
 1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub.
 2. Click **Create app** and pick this repository, branch `main`, main file `app.py`.
 3. Under **Advanced settings**, choose Python **3.12**.
-4. Deploy. Dependencies are installed from `requirements.txt`, and the theme comes from `.streamlit/config.toml`.
+4. Deploy. On Streamlit Cloud, models added through **New ML Model** are kept only until the app restarts.
+   To keep a model permanently, commit its files and `data/models.json` to the repository.
 
-The app finds `.jsonl`, `.json` and `.csv` files next to `app.py`. It preselects files whose names contain
-`pred` and `actual`. Any file can be replaced from the sidebar by uploading another one.
+## Pages
+
+| Page | What it shows |
+| --- | --- |
+| Home | Model count, triggered monitors, prediction totals, recent models |
+| ML Models | Searchable table: Name, Type, Triggered Monitors, Last 7 Days Volume (sparkline), Tags, Created At. **Import Status** lists every registered file and whether it loads. **New ML Model** uploads production, training and validation predictions plus actuals |
+| Model › Performance | Toolbar: environment (Production / Training / Validation), version, time range, metric, granularity, **Filter by**, **Compare** (dataset B). "Primary Dataset" chart shows the metric over time on top of traffic. Sub-views: **Table** (timestamp, prediction ID, labels, scores, actuals, extra columns), **Embeddings Projector**, **Slices** (worst performing slices and a performance heat map per feature, with **View Feature Details**), **More Charts** (confusion matrix, class distributions, Evidently classification report) |
+| Model › Drift | Baseline selector (training, a fixed production range, or a production slice comparison), drift metric (PSI, JS distance, KL divergence), prediction drift over time, prediction label distribution comparison, per-class score drift, and a feature drift table with distribution comparison and drift over time per feature. The full Evidently report can be shown or downloaded |
+| Model › Monitor | Managed monitors (performance, drift and data quality toggles), custom monitors (**New Monitor**), and status for each monitor: Triggered, No Data or Healthy |
+| Model › Dashboard | Volume by day, average score per class, label distribution, data quality checks, Evidently data summary |
+| Monitors | Every monitor across models, filterable and exportable to CSV |
+| Dashboards | One dashboard per model |
+| Settings | Rename, tag, change the timestamp column, delete a model |
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `app.py` | Streamlit dashboard (sidebar configuration, KPI cards, tabs) |
-| `monitoring/loader.py` | Reading, column profiling, role inference, score flattening, joining, join diagnostics |
-| `monitoring/evidently_reports.py` | Evidently drift, data summary and classification reports, plus result parsing |
-| `monitoring/quality.py` | Integrity checks specific to these exports (score range and structure, label consistency) |
-| `monitoring/alerts.py` | Rule-based monitors that produce `CRITICAL` / `WARNING` / `INFO` / `OK` alerts |
-| `monitoring/ui.py` | CSS, KPI cards, alert cards, embedding of Evidently HTML reports |
-| `.streamlit/config.toml` | Theme |
+| `app.py` | Navigation (sidebar sections, hidden model page) |
+| `views/` | One script per page |
+| `monitoring/registry.py` | Model registry in `data/models.json`: environments, actuals, baseline, monitors |
+| `monitoring/model_data.py` | Loading and joining, filters, time buckets, metrics, slices, baselines |
+| `monitoring/monitors.py` | Managed and custom monitor evaluation |
+| `monitoring/evidently_reports.py` | Evidently `DataDriftPreset`, `ValueDrift`, `DataSummaryPreset`, `ClassificationPreset` |
+| `monitoring/loader.py` | File reading, schema inference, score flattening, ID diagnostics |
+| `monitoring/quality.py` | Integrity checks |
+| `monitoring/theme.py` | Dark theme CSS, tables, pills, heat strips, Plotly styling |
+| `data/sc-pcs-test-zb/` | The provided prediction and actual exports |
 
-## What the data contains
+## How values are computed
 
-Both files are **JSON Lines**, not CSV.
-
-**`arize_predictions (1).jsonl`**: 840 rows, 21 columns, no missing values.
-
-- `prediction_id` (unique, e.g. `2026-10-18_220_A_MSP_0_1d`) and `event_id` (the same ID without the horizon suffix).
-- Segment and calendar fields, all stored as strings: `fleet` (8), `seat` (2), `base` (8), `hour_bin` (6),
-  `timezone` (4), `dow`, `woy`, `weekend_ind`. Constant fields: `month`, `quarter`, `year`, `holiday_ind`,
-  `within_*_holiday_ind`.
-- `date` (2026-10-18 and 2026-10-19), `forecast_horizon` (1 or 2), and `prediction_timestamp`, which is a
-  single value, `2026-10-17T09:42:38Z`.
-- `prediction_score`: a list of `{class_name, score}` for `demand_level_1` … `demand_level_10`.
-- `forecast_horizon` 1 corresponds to 2026-10-18 and horizon 2 to 2026-10-19 (420 rows each). The same 420
-  segments appear in both.
-
-**`arize_actuals_2026-09-08_2026-09-15.jsonl`**: 3,360 rows, 3 columns, no missing values.
-
-- `prediction_id` (unique, same format, horizon `1d` only), covering 2026-09-08 → 2026-09-15 (420 per day).
-- `actual_label` (`demand_level_0` … `demand_level_10`) and `actual_count` (0–15).
-
-## How it works
-
-1. **Schema inference.** Column roles (identifier, date/time, numerical, categorical, constant) are inferred
-   from stored values, not hardcoded. The nested score list is found by its structure and flattened into
-   `score_<class>` columns. The Schema tab shows every column profile and the inferred roles.
-2. **Join.** The join key is picked from columns shared by both files, preferring ones unique in both. Here
-   that is `prediction_id`, and it can be changed in the sidebar. The app joins with an inner join and reports
-   match rates, duplicate keys and date coverage.
-3. **Predicted label.** The file has scores only, with no predicted label. The scores are non-increasing across
-   levels in 100% of rows, and the row sums range from 0.003 to 6.99 instead of equalling 1. That fits
-   cumulative scores, P(level ≥ k), rather than exclusive class probabilities. The default rule
-   (**Exceedance**) predicts the highest level whose score is at least a threshold (default 0.5, the median),
-   or level 0 if no score reaches it. An **Argmax** rule is also available. Under these scores, argmax always
-   returns `demand_level_1` and can never predict `demand_level_0`. The dashboard states this as an
-   interpretation.
-4. **Performance.** Evidently's `ClassificationPreset` runs on the matched rows (labels only). It gives
-   accuracy, macro precision, recall and F1, and per-label metrics. A scikit-learn confusion matrix
-   accompanies them.
-5. **Drift.** Evidently's `DataDriftPreset` runs per column, with a configurable stat test and drift share.
-   Drift flags come from Evidently's own pass/fail tests.
-   - *Feature drift* covers the model input columns.
-   - *Prediction drift* covers the raw per-class scores, the derived predicted label, and the score sum
-     (expected level, truncated at 10).
-   - The reference is either a slice of the predictions file (default: `forecast_horizon` 1 vs 2) or an
-     uploaded reference predictions file. **Actuals are never used as a drift reference.** Columns whose
-     reference and current values do not overlap are marked "by construction" and raise `INFO`, not
-     `WARNING`.
-6. **Data quality.** Evidently's `DataSummaryPreset` runs on each file without a reference. It is supplemented
-   by integrity checks: duplicate IDs, missing values, a consistent class set, scores within [0, 1], score
-   structure, and consistency between the label and the count.
-7. **Alerts.** Rules cover the actuals match rate, accuracy and macro F1 thresholds (set in the sidebar),
-   failed drift tests, dataset-level drift, and failed integrity checks. Alerts can be exported as CSV or JSON.
-
-Each Evidently report can be shown inline (toggle) or downloaded as HTML.
+- **Prediction label.** The exports contain per-class scores but no label. The default rule is **argmax**,
+  which matches the labels Arize shows for this model (`demand_level_1`). The model **Config** popover can
+  switch to an exceedance rule: the highest level whose score is at least a threshold.
+- **Actuals** are joined to every environment on the shared ID column (`prediction_id`).
+- **Performance metrics** (accuracy, macro/micro/weighted precision, recall, F1) use matched rows only.
+  AUC, calibration and log loss are not offered, because the scores do not sum to 1 and are not class
+  probabilities.
+- **Drift** uses Evidently with PSI by default (threshold 0.1, the Evidently default). Columns with one
+  identical value in both windows count as no change. Identifier-like columns (every value unique) are not
+  compared.
+- **Monitors** are evaluated on the latest 7 days of available production data against the saved baseline.
+- **Last 7 Days Volume** uses the wall clock, as Arize does, so old data shows 0.
 
 ## Limitations with the provided files
 
-- **Performance metrics cannot be computed.** None of the 840 prediction IDs appears in the actuals.
-  Predictions target 2026-10-18/19, while the actuals cover 2026-09-08 → 09-15. Segments match (fleet, seat,
-  base and hour bin) but dates do not, so the dashboard shows the gap and lists what data is needed. It does
-  not estimate the metrics. Load actuals for 2026-10-18/19 to fill the Performance tab.
-- **No training or reference dataset.** All predictions come from one scoring batch, so drift over time
-  cannot be observed. The default horizon-1 vs horizon-2 comparison only shows how the two slices of one
-  batch differ:
-  - `dow`, `woy` and `weekend_ind` differ by construction, because the two horizons forecast different days.
-  - The per-class scores for the two horizons are nearly identical (mean absolute difference about 0.0006),
-    so no prediction drift is detected.
-- **Labels with no score.** `demand_level_0`, the most common actual label (68%), has no score in the
-  predictions. It can only be predicted through the exceedance rule.
-- **Capped labels.** `actual_label` is capped at `demand_level_10`. Eight rows have `actual_count` from 11 to
-  15 but are labelled `demand_level_10`.
+- **No performance metrics.** None of the 840 production predictions (2026-10-18/19, all scored at
+  2026-10-17 09:42 UTC) matches an actual (2026-09-08 → 09-15), so accuracy and the other metrics show
+  "No data". Uploading actuals for 2026-10-18/19 fills them in. Actual IDs carry the horizon suffix (`_1d`),
+  so `_2d` predictions match only if the actuals file has `_2d` IDs too.
+- **No training data.** The Training and Validation environments are empty. The default drift baseline
+  compares `forecast_horizon` = 1 against `forecast_horizon` = 2 within the same batch:
+  - `date`, `dow`, `woy` and `weekend_ind` drift by construction, because the two horizons forecast different
+    days.
+  - Score drift is close to 0.
+- **Single timestamp.** All production predictions share one timestamp, so the over-time charts have a
+  single bucket.
+- **Labels with no score.** `demand_level_0` (68% of actuals) has no score, and argmax can never predict it.
+  `actual_label` is capped at `demand_level_10`.
