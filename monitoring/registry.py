@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 REGISTRY = DATA_DIR / "models.json"
-ENVIRONMENTS = ["production", "training", "validation"]
+ENVIRONMENTS = ["production", "training"]
 
 
 def _read() -> dict:
@@ -82,7 +82,8 @@ def register_model(name: str, model_type: str, files: dict[str, list[str]], actu
         "timestamp_column": timestamp_column,
         "environments": {env: files.get(env, []) for env in ENVIRONMENTS},
         "actuals": actuals,
-        "baseline": {"type": "training"} if files.get("training") else {"type": "production_range"},
+        "baseline": ({"type": "model", "env": "training"} if files.get("training")
+                     else {"type": "model", "env": "production", "weeks": 2, "delay_days": 3}),
         "managed_monitors": {"performance": True, "drift": True, "data_quality": True},
         "custom_monitors": [],
     }

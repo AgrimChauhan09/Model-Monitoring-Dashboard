@@ -24,7 +24,10 @@ STATUS_COLORS = {
     "Triggered": ("#3B1416", "#F87171"),
     "Healthy": ("#0F2A1B", "#4ADE80"),
     "No Data": ("#232329", "#A1A1AA"),
+    "Muted": ("#1E1B2E", "#A78BFA"),
 }
+ORANGE = "#F97316"
+TRAFFIC = "#52525B"
 HEAT_SCALE = [[0, "#7F1D1D"], [0.3, "#DC2626"], [0.6, "#F97316"], [0.85, "#FACC15"], [1, "#FEF3C7"]]
 
 CSS = f"""
@@ -85,6 +88,30 @@ p, li, label, span {{ font-size: 0.86rem; }}
 .az-slice .i {{ color: {RED}; font-weight: 600; font-size: 0.8rem; }}
 .az-filter {{ display: inline-block; border: 1px solid {BORDER}; background: {PANEL_2}; border-radius: 6px; padding: 2px 8px;
              margin: 0 6px 6px 0; font-size: 0.76rem; color: {TEXT}; }}
+.az-label {{ color: {MUTED}; font-size: 0.8rem; padding-top: 8px; white-space: nowrap; }}
+.az-sentence {{ color: {MUTED}; font-size: 0.82rem; font-style: italic; }}
+.az-sentence b {{ color: {TEXT}; font-style: normal; }}
+.az-box {{ background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 6px; padding: 7px 10px; color: {MUTED};
+          font-size: 0.8rem; margin: 2px 0 8px 0; }}
+.az-badge {{ background: #1D4ED8; color: #DBEAFE; border-radius: 4px; padding: 1px 7px; font-size: 0.7rem; font-weight: 600; }}
+.az-bar {{ display: inline-block; height: 8px; border-radius: 2px; background: {ORANGE}; vertical-align: middle; }}
+.az-step {{ display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px;
+           background: #1E3A8A; color: #BFDBFE; font-size: 0.72rem; font-weight: 700; margin-right: 8px; }}
+.az-panel-title {{ color: {TEXT}; font-weight: 600; font-size: 0.98rem; margin-bottom: 4px; }}
+.st-key-compare_to [data-baseweb="select"] > div {{ border-left: 3px solid {SERIES_B}; }}
+
+.st-key-panel_tabs div[role="radiogroup"] {{ gap: 1.2rem; border-bottom: 1px solid {BORDER}; }}
+.st-key-panel_tabs div[role="radiogroup"] label {{ padding: 0 0 8px 0; margin: 0; border-bottom: 2px solid transparent; cursor: pointer; }}
+.st-key-panel_tabs div[role="radiogroup"] label > div:first-child {{ display: none; }}
+.st-key-panel_tabs div[role="radiogroup"] label p {{ color: {MUTED}; font-weight: 500; }}
+.st-key-panel_tabs div[role="radiogroup"] label:has(input:checked) {{ border-bottom-color: #60A5FA; }}
+.st-key-panel_tabs div[role="radiogroup"] label:has(input:checked) p {{ color: {TEXT}; }}
+.st-key-mon_panel [data-testid="stExpander"] details {{ border: none; border-bottom: 1px solid {BORDER}; border-radius: 0;
+    background: transparent; }}
+.st-key-mon_panel [data-testid="stExpander"] summary {{ padding-left: 0; }}
+.st-key-mon_panel [data-testid="stExpander"] summary p {{ font-size: 0.95rem; font-weight: 600; color: {TEXT}; }}
+.st-key-mon_panel .stButton button[kind="tertiary"] {{ padding-left: 0; color: {TEXT}; font-size: 0.8rem; }}
+.st-key-primary_nav .stButton button {{ padding: 2px 8px; min-height: 30px; }}
 </style>
 """
 
@@ -167,9 +194,12 @@ def monitor_table(view, with_model: bool = False, display: dict | None = None) -
         val = "—" if missing else (f"{r.value:.0%}" if "Percent" in r.metric else f"{r.value:.4g}")
         cells = ([f'<a href="model?id={esc(r.model_id)}&tab=Monitor" target="_self">{esc(r.model_name)}</a>']
                  if with_model else [])
-        cells += [status_pill(r.status), esc(r.name), esc(r.category), esc(r.metric),
+        mid = getattr(r, "monitor_id", None)
+        name = (f'<a href="model?id={esc(r.model_id)}&tab=Monitor&monitor={esc(mid)}" target="_self">{esc(r.name)}</a>'
+                if isinstance(mid, str) else esc(r.name))
+        cells += [status_pill(r.status), name, esc(r.category), esc(r.metric),
                   esc(display.get(r.dimension, r.dimension)) if r.dimension else "—", val,
-                  f"{'above' if r.operator == '>' else 'below'} {r.threshold:g}",
+                  esc(getattr(r, "threshold_text", "") or f"{r.operator} {r.threshold:g}"),
                   f'<span class="az-muted" style="white-space:normal">{md_code(r.detail)}</span>',
                   "Managed" if r.managed else "Custom"]
         rows.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")

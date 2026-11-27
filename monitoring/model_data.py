@@ -60,10 +60,11 @@ def _predicted_class_score(df: pd.DataFrame, info: loader.ScoreInfo) -> pd.Serie
     lookup = dict(zip(info.class_names, info.score_columns))
     scores = df[info.score_columns].to_numpy()
     col_idx = {c: i for i, c in enumerate(info.score_columns)}
-    idx = df["predicted_label"].map(lambda lbl: col_idx.get(lookup.get(lbl)))
-    return pd.Series(
-        [scores[r, i] if i is not None and not pd.isna(i) else np.nan for r, i in enumerate(idx)], index=df.index
-    )
+    idx = df["predicted_label"].map(lambda lbl: col_idx.get(lookup.get(lbl), -1)).to_numpy(dtype=int)
+    out = np.full(len(df), np.nan)
+    hit = idx >= 0
+    out[hit] = scores[np.flatnonzero(hit), idx[hit]]
+    return pd.Series(out, index=df.index)
 
 
 def load_model_data(model: dict) -> ModelData:
@@ -151,6 +152,22 @@ def apply_filters(df: pd.DataFrame, filters: list[dict], start=None, end=None) -
     return df[mask]
 
 
+def version_column(df: pd.DataFrame) -> str | None:
+    return next((c for c in df.columns if c.lower() in ("model_version", "version")), None)
+
+
+def model_versions(df: pd.DataFrame) -> list[str]:
+    col = version_column(df)
+    return sorted(df[col].dropna().astype(str).unique()) if col else []
+
+
+def filter_version(df: pd.DataFrame, version: str | None) -> pd.DataFrame:
+    col = version_column(df)
+    if not version or version == "All versions" or col is None:
+        return df
+    return df[df[col].astype(str) == version]
+
+
 def filter_label(f: dict) -> str:
     col = DISPLAY.get(f["column"], f["column"])
     vals = ", ".join(map(str, f["values"][:3])) + ("…" if len(f["values"]) > 3 else "")
@@ -228,27 +245,56 @@ def worst_slices(df: pd.DataFrame, features: list[str], metric: str, max_cardina
 
 
 # --------------------------------------------------------------------------- baselines
-def drift_frames(data: ModelData, baseline: dict, current: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, str]:
-    """Return (baseline, current, description) for the configured baseline type."""
-    prod = data.env("production")
-    btype = baseline.get("type")
-    if btype == "training":
-        return data.env("training"), current, "Training environment"
-    if btype == "production_slice":
-        col = baseline["column"]
-        if col not in prod.columns:
-            return pd.DataFrame(), current, f"Production slice on missing column `{col}`"
-        ref = prod[prod[col].astype(str) == str(baseline["baseline_value"])]
-        cur = current[current[col].astype(str) == str(baseline["current_value"])]
-        return ref, cur, f"Production where `{col}` = {baseline['baseline_value']} vs `{col}` = {baseline['current_value']}"
-    if btype == "production_range" and baseline.get("start") and baseline.get("end"):
-        ref = apply_filters(prod, [], baseline["start"], baseline["end"])
-        return ref, current, f"Production {baseline['start']} → {baseline['end']}"
-    extent = time_extent(current)
-    if extent is None:
-        return pd.DataFrame(), current, "Production (previous window)"
-    ref = prod[prod[TS] < extent[0]]
-    return ref, current, "Production data before the current window"
+MODEL_BASELINE_DEFAULT = {"type": "model", "env": "production", "weeks": 2, "delay_days": 3}
+
+
+def normalize_baseline(baseline: dict | None) -> dict:
+    """Model Baseline (saved on the model) or Custom Baseline (fixed range); older configs map to the default."""
+    b = dict(baseline or {})
+    if b.get("type") == "custom" and b.get("start") and b.get("end"):
+        return {"env": "production", **b}
+    if b.get("type") == "training" or (b.get("type") == "model" and b.get("env") == "training"):
+        return {"type": "model", "env": "training"}
+    if b.get("type") == "model":
+        return {**MODEL_BASELINE_DEFAULT, **b}
+    return dict(MODEL_BASELINE_DEFAULT)
+
+
+def baseline_label(baseline: dict | None) -> str:
+    b = normalize_baseline(baseline)
+    if b["type"] == "custom":
+        return f"{b['env'].title()} {b['start']} → {b['end']}"
+    if b["env"] == "training":
+        return "Training environment"
+    weeks, delay = int(b["weeks"]), int(b["delay_days"])
+    return f"{weeks} week{'s' * (weeks != 1)} of production data, {delay} day{'s' * (delay != 1)} ago"
+
+
+def baseline_sentence(baseline: dict | None) -> str:
+    """Arize wording used in the monitor form, e.g. 'Production for 2 weeks delayed by 3 days'."""
+    b = normalize_baseline(baseline)
+    if b["type"] == "custom":
+        return f"{b['env'].title()} from {b['start']} to {b['end']}"
+    if b["env"] == "training":
+        return "Training environment"
+    weeks, delay = int(b["weeks"]), int(b["delay_days"])
+    return f"Production for {weeks} week{'s' * (weeks != 1)} delayed by {delay} day{'s' * (delay != 1)}"
+
+
+def baseline_frame(data: ModelData, baseline: dict | None) -> tuple[pd.DataFrame, str]:
+    """Rows of the baseline dataset. Production model baselines are relative to the latest production timestamp."""
+    b = normalize_baseline(baseline)
+    df = data.env(b["env"])
+    if df.empty:
+        return df, baseline_label(b)
+    if b["type"] == "custom":
+        return apply_filters(df, [], b["start"], b["end"]), baseline_label(b)
+    if b["env"] == "training":
+        return df, baseline_label(b)
+    latest = time_extent(df)[1]
+    hi = latest - pd.Timedelta(days=int(b["delay_days"]))
+    lo = hi - pd.Timedelta(weeks=int(b["weeks"]))
+    return df[(df[TS] > lo) & (df[TS] <= hi)], f"{baseline_label(b)} ({lo:%b %d} – {hi:%b %d})"
 
 
 def drift_columns(features: list[str], ref: pd.DataFrame, cur: pd.DataFrame) -> tuple[list[str], dict[str, str]]:

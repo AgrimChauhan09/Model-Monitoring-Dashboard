@@ -5,7 +5,12 @@ HTML report so the native Evidently view can be embedded as well.
 """
 from __future__ import annotations
 
+import warnings
+from contextlib import contextmanager
+
+import numpy as np
 import pandas as pd
+from sklearn.exceptions import UndefinedMetricWarning
 from evidently import DataDefinition, Dataset, MulticlassClassification, Report
 from evidently.metrics import ValueDrift
 from evidently.presets import ClassificationPreset, DataDriftPreset, DataSummaryPreset
@@ -18,6 +23,21 @@ def _dataset(df: pd.DataFrame, numerical: list[str], categorical: list[str], **k
         frame[c] = frame[c].astype(str)
     definition = DataDefinition(numerical_columns=numerical, categorical_columns=categorical, **kwargs)
     return Dataset.from_pandas(frame, data_definition=definition)
+
+
+@contextmanager
+def _quiet():
+    """Evidently correlates columns that are constant in one window (0/0 in np.corrcoef) and sklearn warns
+    about classes that are never predicted; both are expected for this data and do not change the results."""
+    with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)
+        warnings.simplefilter("ignore", UndefinedMetricWarning)
+        yield
+
+
+def _run(report: Report, current: Dataset, reference: Dataset | None):
+    with _quiet():
+        return report.run(current, reference)
 
 
 def _metric_type(metric: dict) -> str:
@@ -47,10 +67,7 @@ def run_drift(
         cat_method=cat_method,
     )
     report = Report([preset], include_tests=True)
-    snapshot = report.run(
-        _dataset(current, numerical, categorical),
-        _dataset(reference, numerical, categorical),
-    )
+    snapshot = _run(report, _dataset(current, numerical, categorical), _dataset(reference, numerical, categorical))
     d = snapshot.dict()
     tests = _test_status_by_metric(d)
 
@@ -82,27 +99,47 @@ def run_drift(
     return {"table": table, "summary": summary, "html": snapshot.get_html_str(as_iframe=False)}
 
 
-def value_drift_over_time(
+def value_drift(reference: pd.DataFrame, current: pd.DataFrame, column: str, numerical: bool,
+                method: str = "psi") -> float | None:
+    """Evidently ValueDrift score of one column; None when either side has no values."""
+    ref, cur = reference[[column]].dropna(), current[[column]].dropna()
+    if ref.empty or cur.empty:
+        return None
+    if not numerical:
+        ref, cur = ref.astype(str), cur.astype(str)
+    if ref[column].nunique() == 1 and cur[column].nunique() == 1 and ref[column].iloc[0] == cur[column].iloc[0]:
+        return 0.0
+    num, cat = ([column], []) if numerical else ([], [column])
+    snap = _run(Report([ValueDrift(column=column, method=method)]), _dataset(cur, num, cat), _dataset(ref, num, cat))
+    value = snap.dict()["metrics"][0]["value"]
+    return None if value is None else float(value)
+
+
+def rolling_value_drift(
     reference: pd.DataFrame,
     current: pd.DataFrame,
     column: str,
     numerical: bool,
     ts_column: str,
-    freq: str,
+    ends: list[pd.Timestamp],
+    window: pd.Timedelta,
     method: str = "psi",
-    max_buckets: int = 60,
 ) -> pd.DataFrame:
-    """Drift score of one column per time bucket of `current` against the whole reference."""
-    num, cat = ([column], []) if numerical else ([], [column])
-    ref_ds = _dataset(reference, num, cat)
+    """Drift of the trailing `window` of `current` ending at each timestamp in `ends`, against `reference`."""
+    cur = current[[column, ts_column]].sort_values(ts_column).reset_index(drop=True)
+    ts = cur[ts_column].to_numpy()
+    memo: dict[tuple[int, int], float | None] = {}
     rows = []
-    for bucket, part in list(current.groupby(pd.Grouper(key=ts_column, freq=freq)))[-max_buckets:]:
-        score = None
-        if len(part):
-            snap = Report([ValueDrift(column=column, method=method)]).run(_dataset(part, num, cat), ref_ds)
-            score = float(snap.dict()["metrics"][0]["value"])
-        rows.append({"bucket": bucket, "volume": len(part), "drift": score})
-    return pd.DataFrame(rows)
+    for end in ends:
+        lo = ts.searchsorted((end - window).to_datetime64(), side="right")
+        hi = ts.searchsorted(pd.Timestamp(end).to_datetime64(), side="right")
+        if hi <= lo:
+            rows.append({"end": end, "volume": 0, "drift": None})
+            continue
+        if (lo, hi) not in memo:
+            memo[(lo, hi)] = value_drift(reference, cur.iloc[lo:hi], column, numerical, method)
+        rows.append({"end": end, "volume": hi - lo, "drift": memo[(lo, hi)]})
+    return pd.DataFrame(rows, columns=["end", "volume", "drift"])
 
 
 DATASET_METRICS = {
@@ -121,7 +158,7 @@ COLUMN_METRICS = {"MissingValueCount": "missing_share", "MinValue": "min", "MaxV
 
 def run_summary(df: pd.DataFrame, numerical: list[str], categorical: list[str]) -> dict:
     """Single-dataset data quality summary (no reference required)."""
-    snapshot = Report([DataSummaryPreset()]).run(_dataset(df, numerical, categorical), None)
+    snapshot = _run(Report([DataSummaryPreset()]), _dataset(df, numerical, categorical), None)
     d = snapshot.dict()
     dataset, per_column = {}, {}
     for m in d["metrics"]:
@@ -146,7 +183,7 @@ def run_classification(df: pd.DataFrame, target: str, prediction: str) -> dict:
         [target, prediction],
         classification=[MulticlassClassification(target=target, prediction_labels=prediction)],
     )
-    snapshot = Report([ClassificationPreset()]).run(ds, None)
+    snapshot = _run(Report([ClassificationPreset()]), ds, None)
     d = snapshot.dict()
     headline, by_label = {}, {}
     for m in d["metrics"]:
