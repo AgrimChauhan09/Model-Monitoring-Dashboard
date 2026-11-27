@@ -27,7 +27,6 @@ def new_model_dialog():
     name = st.text_input("Model name", placeholder="e.g. demand-forecast-v2")
     prod = st.file_uploader("Production predictions", type=FILE_TYPES, accept_multiple_files=True)
     train = st.file_uploader("Training predictions (optional)", type=FILE_TYPES, accept_multiple_files=True)
-    val = st.file_uploader("Validation predictions (optional)", type=FILE_TYPES, accept_multiple_files=True)
     acts = st.file_uploader("Actuals (optional)", type=FILE_TYPES, accept_multiple_files=True)
     rule = st.selectbox("Prediction label rule", ["argmax", "exceedance"],
                         format_func={"argmax": "Argmax (highest score)", "exceedance": "Exceedance: P(level ≥ k) ≥ 0.5"}.get)
@@ -43,7 +42,7 @@ def new_model_dialog():
     ts = next((c for c in schema.datetime_columns if "time" in c.lower()), None) or next(iter(schema.datetime_columns), None)
     model_id = registry.slugify(name)
     files = {env: [registry.save_upload(model_id, env, f.name, f.getvalue()) for f in up]
-             for env, up in (("production", prod), ("training", train), ("validation", val))}
+             for env, up in (("production", prod), ("training", train))}
     actuals = [registry.save_upload(model_id, "actuals", f.name, f.getvalue()) for f in acts]
     try:
         registry.register_model(name, "multi_class" if len(info.class_names) > 2 else "score_categorical",
