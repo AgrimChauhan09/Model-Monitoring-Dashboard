@@ -47,7 +47,8 @@ streamlit run app.py
 | `monitoring/loader.py` | File reading, schema inference, score flattening, ID diagnostics |
 | `monitoring/quality.py` | Integrity checks |
 | `monitoring/theme.py` | Dark theme CSS, tables, pills, heat strips, Plotly styling |
-| `data/` | Registry and uploaded files; git-ignored, so models are added from the UI |
+| `sample_data/` | The bundled prediction and actual JSONL files and their model entry. When `data/models.json` does not exist (a fresh clone or deploy), the app registers this model automatically |
+| `data/` | Registry and uploaded files; git-ignored |
 
 ## How values are computed
 
