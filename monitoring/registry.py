@@ -9,12 +9,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 REGISTRY = DATA_DIR / "models.json"
+SEED_REGISTRY = ROOT / "sample_data" / "models.json"
 ENVIRONMENTS = ["production", "training"]
 
 
 def _read() -> dict:
+    """The registry; on a fresh checkout (e.g. a new deploy) it starts from the bundled sample models."""
     if not REGISTRY.exists():
-        return {"models": []}
+        if not SEED_REGISTRY.exists():
+            return {"models": []}
+        _write(json.loads(SEED_REGISTRY.read_text(encoding="utf-8")))
     return json.loads(REGISTRY.read_text(encoding="utf-8"))
 
 
