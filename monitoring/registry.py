@@ -14,12 +14,12 @@ ENVIRONMENTS = ["production", "training"]
 
 
 def _read() -> dict:
-    """The registry; on a fresh checkout (e.g. a new deploy) it starts from the bundled sample models."""
-    if not REGISTRY.exists():
-        if not SEED_REGISTRY.exists():
-            return {"models": []}
-        _write(json.loads(SEED_REGISTRY.read_text(encoding="utf-8")))
-    return json.loads(REGISTRY.read_text(encoding="utf-8"))
+    """The registry; when it is missing or has no models (e.g. a new deploy) it starts from the bundled sample models."""
+    data = json.loads(REGISTRY.read_text(encoding="utf-8")) if REGISTRY.exists() else {"models": []}
+    if not data.get("models") and SEED_REGISTRY.exists():
+        data = json.loads(SEED_REGISTRY.read_text(encoding="utf-8"))
+        _write(data)
+    return data
 
 
 def _write(data: dict) -> None:
