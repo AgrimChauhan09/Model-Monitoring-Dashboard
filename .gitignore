@@ -10,6 +10,3 @@ Thumbs.db
 
 data/
 PROJECT_GUIDE.md
-
-sample_data/**/*.json
-sample_data/**/*.jsonl

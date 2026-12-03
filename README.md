@@ -12,14 +12,12 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-### Deploy on Render
+### Deploy on Streamlit Community Cloud
 
-The app is still Streamlit. Render runs it as a web service. `render.yaml` is in the repo.
-
-1. In the [Render dashboard](https://dashboard.render.com), create a **Blueprint** from this repository (or a **Web Service** with the same settings).
-2. Use Python **3.12**. Build command: `pip install -r requirements.txt`.
-3. Start command: `streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false`
-4. Deploy. Models added through **New ML Model** live on the instance disk and are lost when the service restarts or redeploys.
+1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub.
+2. Click **Create app** and pick this repository, branch `main`, main file `app.py`.
+3. Under **Advanced settings**, choose Python **3.12**.
+4. Deploy. On Streamlit Cloud, models added through **New ML Model** are kept only until the app restarts.
    To keep a model permanently, commit its files and `data/models.json` to the repository.
 
 ## Pages
@@ -49,7 +47,7 @@ The app is still Streamlit. Render runs it as a web service. `render.yaml` is in
 | `monitoring/loader.py` | File reading, schema inference, score flattening, ID diagnostics |
 | `monitoring/quality.py` | Integrity checks |
 | `monitoring/theme.py` | Dark theme CSS, tables, pills, heat strips, Plotly styling |
-| `sample_data/` | Optional local prediction and actual files. They are not committed, so a Render deploy starts with no model and stays under the free-tier memory limit |
+| `sample_data/` | The bundled prediction and actual JSONL files and their model entry. When `data/models.json` does not exist (a fresh clone or deploy), the app registers this model automatically |
 | `data/` | Registry and uploaded files; git-ignored |
 
 ## How values are computed
