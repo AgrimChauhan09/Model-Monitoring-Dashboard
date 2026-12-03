@@ -281,8 +281,14 @@ def baseline_sentence(baseline: dict | None) -> str:
     return f"Production for {weeks} week{'s' * (weeks != 1)} delayed by {delay} day{'s' * (delay != 1)}"
 
 
-def baseline_frame(data: ModelData, baseline: dict | None) -> tuple[pd.DataFrame, str]:
-    """Rows of the baseline dataset. Production model baselines are relative to the latest production timestamp."""
+def baseline_frame(data: ModelData, baseline: dict | None,
+                   current_start=None) -> tuple[pd.DataFrame, str]:
+    """Rows of the baseline dataset.
+
+    Production model baselines are `weeks` of data ending `delay_days` before the
+    current window *starts*, so baseline and current never overlap (Arize delayed baseline).
+    `current_start` should be the first timestamp in the current / evaluation window.
+    """
     b = normalize_baseline(baseline)
     df = data.env(b["env"])
     if df.empty:
@@ -291,8 +297,11 @@ def baseline_frame(data: ModelData, baseline: dict | None) -> tuple[pd.DataFrame
         return apply_filters(df, [], b["start"], b["end"]), baseline_label(b)
     if b["env"] == "training":
         return df, baseline_label(b)
-    latest = time_extent(df)[1]
-    hi = latest - pd.Timedelta(days=int(b["delay_days"]))
+    extent = time_extent(df)
+    if extent is None:
+        return df, baseline_label(b)
+    anchor = pd.Timestamp(current_start) if current_start is not None else extent[1]
+    hi = anchor - pd.Timedelta(days=int(b["delay_days"]))
     lo = hi - pd.Timedelta(weeks=int(b["weeks"]))
     return df[(df[TS] > lo) & (df[TS] <= hi)], f"{baseline_label(b)} ({lo:%b %d} – {hi:%b %d})"
 
@@ -314,8 +323,9 @@ def drift_columns(features: list[str], ref: pd.DataFrame, cur: pd.DataFrame) -> 
 
 
 def evaluation_window(data: ModelData, days: int = 7) -> pd.DataFrame:
+    """Latest `days` of production timestamps, inclusive of the day `days` back (Arize week)."""
     prod = data.env("production")
     extent = time_extent(prod)
     if extent is None:
         return prod
-    return prod[prod[TS] > extent[1] - pd.Timedelta(days=days)]
+    return prod[prod[TS] >= extent[1] - pd.Timedelta(days=days)]

@@ -114,9 +114,10 @@ def drift_monitor_status(mon: dict, value: float | None, volume: int) -> str:
     return "Triggered" if _compare(value, mon["operator"], float(mon["threshold"])) else "Healthy"
 
 
-def monitor_frames(data: md.ModelData, model: dict, mon: dict) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+def monitor_frames(data: md.ModelData, model: dict, mon: dict,
+                   current_start=None) -> tuple[pd.DataFrame, pd.DataFrame, str]:
     prod = md.filter_version(data.env("production"), mon.get("version"))
-    ref, desc = md.baseline_frame(data, monitor_baseline(model, mon))
+    ref, desc = md.baseline_frame(data, monitor_baseline(model, mon), current_start=current_start)
     return md.filter_version(ref, mon.get("version")), prod, desc
 
 
@@ -127,12 +128,13 @@ def _anchor(prod: pd.DataFrame, mon: dict) -> pd.Timestamp | None:
 
 def drift_monitor_value(data: md.ModelData, model: dict, mon: dict) -> dict:
     """Current value of a drift monitor: primary window ends at the latest production timestamp minus the delay."""
-    ref, prod, desc = monitor_frames(data, model, mon)
+    prod = md.filter_version(data.env("production"), mon.get("version"))
     col = mon["dimension"]
     anchor = _anchor(prod, mon)
     if anchor is None or col not in prod.columns:
-        return {"value": None, "volume": 0, "baseline": desc, "baseline_rows": len(ref), "start": None, "end": None}
+        return {"value": None, "volume": 0, "baseline": "", "baseline_rows": 0, "start": None, "end": None}
     start = anchor - window_delta(mon)
+    ref, _, desc = monitor_frames(data, model, mon, current_start=start)
     cur = prod[(prod[md.TS] > start) & (prod[md.TS] <= anchor)]
     value = cached_value_drift(ref, cur, col, col in data.numerical, DRIFT_METHODS[mon["metric"]])
     return {"value": value, "volume": len(cur), "baseline": desc, "baseline_rows": len(ref), "start": start, "end": anchor}
@@ -147,10 +149,14 @@ def drift_monitor_history(data: md.ModelData, model: dict, mon: dict, points: in
     """Monitor value at each daily evaluation over the most recent `points` days of production data.
 
     With `window` set (Real Time Data) each point uses only that much data instead of the monitor's window."""
-    ref, prod, _ = monitor_frames(data, model, mon)
+    prod = md.filter_version(data.env("production"), mon.get("version"))
     col = mon["dimension"]
     anchor = _anchor(prod, mon)
-    if anchor is None or col not in prod.columns or ref.empty:
+    if anchor is None or col not in prod.columns:
+        return pd.DataFrame(columns=["end", "volume", "drift", "status"])
+    start = anchor - window_delta(mon)
+    ref, _, _ = monitor_frames(data, model, mon, current_start=start)
+    if ref.empty:
         return pd.DataFrame(columns=["end", "volume", "drift", "status"])
     first = md.time_extent(prod)[0]
     ends = [e for e in pd.date_range(end=anchor, periods=points, freq="D") if e >= first]
@@ -183,7 +189,8 @@ def delete_custom_monitor(model: dict, monitor_id: str) -> None:
 def _evaluate(model: dict, signature: tuple) -> list[dict]:
     data = md.load_model_data(model)
     window = md.evaluation_window(data, EVALUATION_DAYS)
-    ref, baseline_desc = md.baseline_frame(data, model.get("baseline"))
+    current_start = window[md.TS].min() if len(window) and window[md.TS].notna().any() else None
+    ref, baseline_desc = md.baseline_frame(data, model.get("baseline"), current_start=current_start)
     cur = window
     drift, skipped = drift_report(data, ref, cur)
     scores = dict(zip(drift["table"]["column"], drift["table"]["drift_score"])) if drift else {}
