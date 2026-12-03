@@ -12,12 +12,14 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-### Deploy on Streamlit Community Cloud
+### Deploy on Render
 
-1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub.
-2. Click **Create app** and pick this repository, branch `main`, main file `app.py`.
-3. Under **Advanced settings**, choose Python **3.12**.
-4. Deploy. On Streamlit Cloud, models added through **New ML Model** are kept only until the app restarts.
+The app is still Streamlit. Render runs it as a web service. `render.yaml` is in the repo.
+
+1. In the [Render dashboard](https://dashboard.render.com), create a **Blueprint** from this repository (or a **Web Service** with the same settings).
+2. Use Python **3.12**. Build command: `pip install -r requirements.txt`.
+3. Start command: `streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false`
+4. Deploy. Models added through **New ML Model** live on the instance disk and are lost when the service restarts or redeploys.
    To keep a model permanently, commit its files and `data/models.json` to the repository.
 
 ## Pages
@@ -63,8 +65,10 @@ streamlit run app.py
   identical value in both windows count as no change. Identifier-like columns (every value unique) are not
   compared.
 - **Baselines.** The **Model Baseline** is saved on the model: either the whole Training environment or
-  N weeks of production data delayed by M days (default 2 weeks, 3 days). The production window is measured
-  back from the latest production timestamp in the data, not from today, because the exports are historical.
+  N weeks of production data delayed by M days (default 2 weeks, 3 days). That production window ends
+  `delay` days before the current range starts, so the baseline and the current window do not overlap.
+  The anchor is the selected range (or the latest production timestamp when no range is selected), not today,
+  because the exports are historical.
   A **Custom Baseline** is a fixed date range of Production or Training.
 - **Drift over time.** Each point is the Evidently drift of the evaluation window ending at that bucket,
   compared with the baseline.

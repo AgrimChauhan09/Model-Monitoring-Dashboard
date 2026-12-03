@@ -83,7 +83,7 @@ def date_range(df: pd.DataFrame, key: str):
     if key not in st.session_state:
         extent = md.time_extent(df)
         end = extent[1].date() if extent else date.today()
-        st.session_state[key] = (end - timedelta(days=6), end)
+        st.session_state[key] = (end - timedelta(days=7), end)
     value = st.date_input("Time range", format="MM/DD/YYYY", key=key, label_visibility="collapsed")
     if isinstance(value, (tuple, list)):
         return (value[0], value[1]) if len(value) == 2 else (value[0], value[0])
@@ -202,7 +202,7 @@ def performance_tab():
     with t2:
         env_df = version_filter(env_df, K + "perf_version")
     with t3:
-        start, end = date_range(env_df, K + f"perf_range_{env}")
+        start, end = date_range(env_df, K + f"perf_range7_{env}")
     with t5.popover("Compare", icon=":material/compare_arrows:", width="stretch"):
         compare = st.toggle("Add comparison dataset (B)", key=K + "cmp_on")
         b_env = st.selectbox("Environment", registry.ENVIRONMENTS, format_func=str.title, key=K + "cmp_env")
@@ -234,7 +234,7 @@ def performance_tab():
         h1, h2, h3 = st.columns([6, 1.8, 0.9], vertical_alignment="center")
         h1.markdown("**Primary Dataset**")
         with h2:
-            range_nav(K + f"perf_range_{env}")
+            range_nav(K + f"perf_range7_{env}")
         gran = h3.selectbox("Granularity", list(md.GRANULARITY), index=2, key=K + "gran", label_visibility="collapsed")
         freq = md.resolve_freq(start, end, gran)
         c1, c2 = st.columns([6, 1])
@@ -422,7 +422,7 @@ def model_baseline_popover():
             weeks = c1.number_input("Weeks of production data", 1, 52, int(base.get("weeks", 2)), key=K + "mb_weeks")
             delay = c2.number_input("Delayed by (days)", 0, 365, int(base.get("delay_days", 3)), key=K + "mb_delay")
             new.update(weeks=int(weeks), delay_days=int(delay))
-            st.caption("The window ends that many days before the latest production timestamp in the data.")
+            st.caption("The window ends that many days before the selected current range starts, so it does not overlap.")
         elif data.env("training").empty:
             st.warning("No training data is registered for this model.")
         if st.button("Save Model Baseline", type="primary", key=K + "mb_save"):
@@ -583,7 +583,7 @@ def drift_tab():
         version = version_select(data.env(env), K + "drift_version")
     env_df = md.filter_version(data.env(env), version)
     with t[3]:
-        start, end = date_range(env_df, K + f"drift_range_{env}")
+        start, end = date_range(env_df, K + f"drift_range7_{env}")
     toolbar_label(t[4], "Compared To")
     with t[5], st.container(key="compare_to"):
         compare = st.selectbox("Compared To", ["Model Baseline", "Custom Baseline"], key=K + "drift_cmp",
@@ -611,10 +611,11 @@ def drift_tab():
         filters = filter_controls(env_df)
     filter_chips()
 
-    ref, desc = md.baseline_frame(data, baseline)
-    ref = md.apply_filters(md.filter_version(ref, version), filters)
     cur_all = md.apply_filters(env_df, filters)
     cur_range = md.apply_filters(env_df, filters, start, end)
+    current_start = cur_range[md.TS].min() if len(cur_range) and cur_range[md.TS].notna().any() else pd.Timestamp(start)
+    ref, desc = md.baseline_frame(data, baseline, current_start=current_start)
+    ref = md.apply_filters(md.filter_version(ref, version), filters)
     st.markdown(f'<div class="az-muted">Drift threshold {threshold:g} &nbsp;·&nbsp; Baseline: {theme.esc(desc)} · '
                 f'{len(ref):,} rows &nbsp;|&nbsp; {env.title()} {start:%b %d} – {end:%b %d} · {len(cur_range):,} rows</div>',
                 unsafe_allow_html=True)
@@ -1039,7 +1040,7 @@ def monitor_detail(monitor: str):
                            f"Baseline: {res['baseline']} · {res['baseline_rows']:,} rows")
         with st.container(border=True):
             st.markdown("**Distribution Comparison** <span class='az-muted'>on latest data</span>", unsafe_allow_html=True)
-            ref, prod, _ = monitors.monitor_frames(data, model, cfg)
+            ref, prod, _ = monitors.monitor_frames(data, model, cfg, current_start=res["start"])
             cur = prod[(prod[md.TS] > res["start"]) & (prod[md.TS] <= res["end"])] if res["end"] is not None else prod.iloc[0:0]
             if ref.empty or cur.empty or cfg["dimension"] not in cur:
                 theme.empty_state("No Data", "The primary window or the baseline has no rows.")
