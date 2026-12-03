@@ -198,11 +198,12 @@ def performance_tab():
     t1, t2, t3, _, t5 = st.columns([1.3, 1.6, 2, 3, 1.1])
     with t1:
         env = env_select(K + "perf_env")
-    env_df = data.env(env)
+    env_df, env_note = md.performance_frame(data, env)
+    range_key = K + f"perf_range7_{env}" + ("_actuals" if env_note else "")
     with t2:
         env_df = version_filter(env_df, K + "perf_version")
     with t3:
-        start, end = date_range(env_df, K + f"perf_range7_{env}")
+        start, end = date_range(env_df, range_key)
     with t5.popover("Compare", icon=":material/compare_arrows:", width="stretch"):
         compare = st.toggle("Add comparison dataset (B)", key=K + "cmp_on")
         b_env = st.selectbox("Environment", registry.ENVIRONMENTS, format_func=str.title, key=K + "cmp_env")
@@ -218,6 +219,8 @@ def performance_tab():
     with m3:
         filters = filter_controls(env_df)
     filter_chips()
+    if env_note:
+        st.caption(env_note)
 
     pad = context_pad(start, end)
     a = md.apply_filters(env_df, filters, start, end)
@@ -234,7 +237,7 @@ def performance_tab():
         h1, h2, h3 = st.columns([6, 1.8, 0.9], vertical_alignment="center")
         h1.markdown("**Primary Dataset**")
         with h2:
-            range_nav(K + f"perf_range7_{env}")
+            range_nav(range_key)
         gran = h3.selectbox("Granularity", list(md.GRANULARITY), index=2, key=K + "gran", label_visibility="collapsed")
         freq = md.resolve_freq(start, end, gran)
         c1, c2 = st.columns([6, 1])
@@ -242,7 +245,7 @@ def performance_tab():
             c1.markdown("")
             with c1:
                 theme.empty_state(f"No data in the {env.title()} environment",
-                                  "This model has no files registered for this environment.")
+                                  "Register training predictions to populate Training, or actuals to inspect delayed labels here.")
         elif a.empty:
             with c1:
                 theme.empty_state("No data in the selected range", "Widen the time range or remove filters.")
@@ -285,21 +288,33 @@ def table_view(a: pd.DataFrame):
         c1, c2 = st.columns([6, 1.3])
         c1.markdown("**Primary Dataset**")
         with c2.popover("Primary Columns", icon=":material/view_column:", width="stretch"):
-            extra = st.multiselect("Add columns", data.features, key=K + "tbl_cols")
+            extra_opts = [c for c in list(dict.fromkeys(data.features + [c for c in a.columns
+                      if c not in md.RESERVED and not str(c).startswith("score_")])) if c in a.columns]
+            extra = st.multiselect("Add columns", extra_opts, key=K + "tbl_cols")
         if a.empty:
             theme.empty_state("No rows to show")
             return
-        view = a.sort_values(md.TS, ascending=False).head(2000)
-        scores = view[data.info.score_columns].round(4).to_numpy()
+        view = a.sort_values(md.TS, ascending=False).head(2000) if md.TS in a.columns else a.head(2000)
+        pid = data.key if data.key and data.key in view.columns else ("prediction_id" if "prediction_id" in view.columns else None)
+        ts = view[md.TS].dt.strftime("%m/%d/%Y, %I:%M:%S %p") if md.TS in view.columns else ""
+        pred = view[md.PRED] if md.PRED in view.columns else "—"
+        actual = view[md.ACTUAL] if md.ACTUAL in view.columns else "—"
         table = pd.DataFrame({
-            "timestamp": view[md.TS].dt.strftime("%m/%d/%Y, %I:%M:%S %p"),
-            "prediction ID": view[data.key] if data.key else view.index,
-            "prediction labels": view[md.PRED],
-            "prediction scores": [json.dumps(dict(zip(data.info.class_names, map(float, r)))) for r in scores],
-            "actual labels": view[md.ACTUAL],
+            "timestamp": ts,
+            "prediction ID": view[pid] if pid else view.index,
+            "prediction labels": pred,
+            "actual labels": actual,
         })
+        score_cols = data.info.score_columns if data.info else []
+        if score_cols and all(c in view.columns for c in score_cols):
+            scores = view[score_cols].round(4).to_numpy()
+            table.insert(3, "prediction scores",
+                         [json.dumps(dict(zip(data.info.class_names, map(float, r)))) for r in scores])
+        elif "actual_count" in view.columns:
+            table["actual count"] = view["actual_count"].values
         for c in extra:
-            table[c] = view[c].values
+            if c in view.columns:
+                table[c] = view[c].values
         st.dataframe(table, hide_index=True, width="stretch", height=420)
         st.caption(f"Showing {len(table):,} of {len(a):,} rows")
 

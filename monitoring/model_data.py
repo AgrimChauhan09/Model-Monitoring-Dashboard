@@ -49,6 +49,10 @@ class ModelData:
         df = self.envs.get(name)
         return df if df is not None else pd.DataFrame()
 
+    def has_training_predictions(self) -> bool:
+        df = self.envs.get("training")
+        return df is not None and len(df) > 0
+
 
 @st.cache_data(show_spinner=False)
 def _load_files(signature: tuple) -> pd.DataFrame | None:
@@ -132,6 +136,36 @@ def _load_model_data(model: dict, signature: tuple) -> ModelData:
     return ModelData(model, envs, key, info, features, numerical, categorical, ts_col, actuals_df, label_col, issues)
 
 
+def actuals_frame(data: ModelData) -> pd.DataFrame:
+    """Delayed actuals as a table (used when Training has no prediction file)."""
+    if data.actuals is None or not len(data.actuals):
+        return pd.DataFrame()
+    df = data.actuals.copy()
+    key = data.key if data.key and data.key in df.columns else next(
+        (c for c in df.columns if c.lower() == "prediction_id"), None)
+    if key is None:
+        return pd.DataFrame()
+    df[TS] = loader.parse_id_date(df[key])
+    if data.actual_label_column and data.actual_label_column in df.columns:
+        df[ACTUAL] = df[data.actual_label_column].astype(str)
+    elif ACTUAL not in df.columns:
+        df[ACTUAL] = np.nan
+    df[PRED] = np.nan
+    df[PRED_SCORE] = np.nan
+    return df
+
+
+def performance_frame(data: ModelData, env: str) -> tuple[pd.DataFrame, str | None]:
+    """Production = predictions (+ joined actuals). Training = training predictions + actuals, or actuals alone."""
+    df = data.env(env)
+    if env != "training" or len(df):
+        return df, None
+    actuals = actuals_frame(data)
+    if actuals.empty:
+        return df, None
+    return actuals, "No training predictions are registered. Showing delayed actuals (joined on prediction_id when you view Production)."
+
+
 # --------------------------------------------------------------------------- filtering
 def time_extent(df: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp] | None:
     ts = df[TS].dropna() if TS in df else pd.Series(dtype="datetime64[ns]")
@@ -147,6 +181,8 @@ def apply_filters(df: pd.DataFrame, filters: list[dict], start=None, end=None) -
     if end is not None:
         mask &= df[TS] < pd.Timestamp(end) + pd.Timedelta(days=1)
     for f in filters:
+        if f["column"] not in df.columns:
+            continue
         hit = df[f["column"]].astype(str).isin([str(v) for v in f["values"]])
         mask &= hit if f["op"] == "is" else ~hit
     return df[mask]
